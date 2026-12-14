@@ -1,0 +1,94 @@
+name: web3capas
+
+x-app: &app
+  build: ./app
+  image: web3capas-app:1.0
+  networks: [frontend, backend]
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 128m
+  cpus: 0.5
+  pids_limit: 100
+  restart: unless-stopped
+  secrets: [db_password]
+  environment:
+    DB_HOST: db
+    DB_NAME: appdb
+    DB_USER: appuser
+  depends_on:
+    db: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:5000/healthz', timeout=2)"]
+    interval: 10s
+    timeout: 3s
+    retries: 3
+    start_period: 10s
+
+services:
+  nginx:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    ports: ["8080:8080"]          # ÚNICO puerto publicado al host
+    networks: [frontend]
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    cpus: 0.5
+    pids_limit: 100
+    restart: unless-stopped
+    depends_on:
+      app1: { condition: service_healthy }
+      app2: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz-nginx"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  app1:
+    <<: *app
+  app2:
+    <<: *app
+
+  db:
+    image: postgres:16-alpine
+    user: "70:70"                   # usuario postgres, no root
+    networks: [backend]             # sin puertos y red interna
+    environment:
+      POSTGRES_DB: appdb
+      POSTGRES_USER: appuser
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    read_only: true
+    tmpfs: [/tmp, /run/postgresql]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 200
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U appuser -d appdb"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+
+networks:
+  frontend:                         # nginx <-> apps
+  backend:
+    internal: true                  # sin salida a Internet ni al host
+
+volumes:
+  pgdata:
+
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt
